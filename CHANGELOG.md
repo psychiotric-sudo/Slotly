@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.2 ]
+
+**⬩ whats new**
+
+- add gemini app deep-link, compact ui, fix .ics download and auto-redirect to google calendar import
+
+---
+
 ## [ v0.0.1d ]
 
 ---
