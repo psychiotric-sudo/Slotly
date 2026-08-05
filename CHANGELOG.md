@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.3 ]
+
+**⬩ bug fixes**
+
+- stale autosave resurrecting data on mobile; move export watermark into page margin
+
+---
+
 ## [ v0.0.2 ]
 
 **⬩ whats new**
