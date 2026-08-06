@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.4 ]
+
+**⬩ whats new**
+
+- add conflict triage + section alternatives; fix export text/grid; light default theme
+
+---
+
 ## [ v0.0.3a ]
 
 ---
