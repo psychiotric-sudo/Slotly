@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.5 ]
+
+**⬩ whats new**
+
+- add teacher multi-class tabs (wide screens) + export theme editor + time picker redesign
+
+---
+
 ## [ v0.0.4 ]
 
 **⬩ whats new**
