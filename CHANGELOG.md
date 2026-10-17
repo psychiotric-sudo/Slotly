@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.6 ]
+
+**⬩ whats new**
+
+- add landing page at / with routing; planner moves to /app
+
+---
+
 ## [ v0.0.5f ]
 
 ---
