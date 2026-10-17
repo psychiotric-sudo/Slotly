@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.8 ]
+
+**⬩ whats new**
+
+- add agenda view: chronological day-by-day list with grid/agenda toggle
+
+---
+
 ## [ v0.0.7 ]
 
 **⬩ whats new**
