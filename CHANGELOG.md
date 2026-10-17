@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.7 ]
+
+**⬩ whats new**
+
+- add share links: schedule compressed into /s/:payload urls
+
+---
+
 ## [ v0.0.6 ]
 
 **⬩ whats new**
