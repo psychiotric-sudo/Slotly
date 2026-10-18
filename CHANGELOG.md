@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.10 ]
+
+**⬩ whats new**
+
+- add privacy, terms, and contact pages with shared site chrome
+
+---
+
 ## [ v0.0.9 ]
 
 **⬩ whats new**
