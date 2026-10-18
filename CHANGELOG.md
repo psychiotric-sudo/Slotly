@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.9 ]
+
+**⬩ whats new**
+
+- add motion layer and declutter the planner panel
+
+---
+
 ## [ v0.0.8c ]
 
 ---
