@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.11 ]
+
+**⬩ whats new**
+
+- redesign as warm-minimal editorial page with rewritten copy
+
+---
+
 ## [ v0.0.10 ]
 
 **⬩ whats new**

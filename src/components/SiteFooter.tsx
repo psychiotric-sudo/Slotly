@@ -42,21 +42,10 @@ export default function SiteFooter() {
             </ul>
           </div>
           <div className="lp-colophon__col">
-            <h2>Photographs</h2>
-            <p>
-              Alexandra Road campus, c. 1890s — Swansea Metropolitan
-              University archive (CC BY-SA 3.0).
-            </p>
-            <p>
-              Ohio University lecture hall — Garden Sprite (CC0). Sias
-              University library, 2017 — Gary Todd (CC0).
-            </p>
-          </div>
-          <div className="lp-colophon__col">
             <h2>Type &amp; build</h2>
             <p>
-              Set in Fraunces and Newsreader. Built with React and Vite.
-              Timetables rendered and exported entirely in the browser.
+              Set in Outfit, Fraunces, and Newsreader. Built with React and
+              Vite. Timetables rendered and exported entirely in the browser.
             </p>
           </div>
         </div>
