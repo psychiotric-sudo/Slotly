@@ -216,7 +216,10 @@ async function renderTableCanvas(
   const titlePad = title ? 38 : 0;
   const logicalH = height + padding * 2 + titlePad;
   const MAX_PIXELS = 6_500_000;
-  const MAX_DIM = 8192;
+  // WebKit (Safari, iOS) refuses to encode canvases whose sides go beyond
+  // ~4096px, failing silently with a blank image or an empty data URL — keep
+  // every side inside that limit; the pixel cap above still bounds the area.
+  const MAX_DIM = 4096;
   const scale = Math.min(
     EXPORT_SCALE,
     MAX_DIM / logicalW,
@@ -461,6 +464,138 @@ async function renderTableCanvas(
   return canvas;
 }
 
+/* --------------------------------------------------------------------- *
+ * JPEG encoding with Safari-safe fallbacks.
+ *
+ * WebKit's encoder fails in two ways instead of throwing: toBlob resolves
+ * null (or never calls back at all), and toDataURL returns the literal
+ * "data:," for a canvas it cannot encode — which jsPDF would happily embed
+ * as a blank page. Every attempt below validates its result, and a failed
+ * attempt retries on a half-scale copy that WebKit can always handle.
+ * --------------------------------------------------------------------- */
+
+/** Runs toDataURL and returns the URL only when a real JPEG came back. */
+function tryJpegDataURL(canvas: HTMLCanvasElement, quality: number): string | null {
+  try {
+    const url = canvas.toDataURL("image/jpeg", quality);
+    // "data:," (Safari's failure token) and empty payloads fail this check.
+    return url.startsWith("data:image/jpeg;base64,") && url.length > 64 ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Runs toBlob with a timeout. Safari has been seen to resolve null — or stall
+ * indefinitely — when encoding a large canvas, so a stall counts as a failure
+ * and the caller falls back to toDataURL instead of hanging the export.
+ */
+function tryJpegBlob(
+  canvas: HTMLCanvasElement,
+  quality: number,
+  timeoutMs = 8000
+): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (blob: Blob | null): void => {
+      if (settled) return;
+      settled = true;
+      if (timer !== undefined) clearTimeout(timer);
+      resolve(blob && blob.size > 0 ? blob : null);
+    };
+    timer = setTimeout(() => finish(null), timeoutMs);
+    try {
+      canvas.toBlob(finish, "image/jpeg", quality);
+    } catch {
+      finish(null);
+    }
+  });
+}
+
+/** Turns a validated JPEG data URL into a Blob (no FileReader needed). */
+function dataUrlToBlob(dataUrl: string): Blob | null {
+  try {
+    const binary = atob(dataUrl.slice(dataUrl.indexOf(",") + 1));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new Blob([bytes], { type: "image/jpeg" });
+  } catch {
+    return null;
+  }
+}
+
+/** Reads a Blob back as a JPEG data URL (PDF path fallback). */
+function blobToDataURL(blob: Blob): Promise<string | null> {
+  return new Promise((resolve) => {
+    try {
+      const reader = new FileReader();
+      reader.onload = () =>
+        resolve(
+          typeof reader.result === "string" &&
+            reader.result.startsWith("data:image/jpeg")
+            ? reader.result
+            : null
+        );
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(blob);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+/**
+ * Half-scale copy of the canvas. Encoders that refuse the full-size canvas
+ * accept the smaller one, so each failed attempt retries at half size rather
+ * than giving up — this is what turns Safari's silent failure into a working
+ * (slightly softer) export.
+ */
+function shrinkCanvas(canvas: HTMLCanvasElement): HTMLCanvasElement | null {
+  const width = Math.floor(canvas.width / 2);
+  const height = Math.floor(canvas.height / 2);
+  if (width < 2 || height < 2) return null;
+  try {
+    const next = document.createElement("canvas");
+    next.width = width;
+    next.height = height;
+    const ctx = next.getContext("2d");
+    if (!ctx) return null;
+    ctx.drawImage(canvas, 0, 0, width, height);
+    return next;
+  } catch {
+    return null;
+  }
+}
+
+/** Encodes the canvas as a JPEG blob, falling back through every safe path. */
+async function encodeJpeg(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
+  let current: HTMLCanvasElement | null = canvas;
+  for (let attempt = 0; attempt < 3 && current; attempt++) {
+    const blob = await tryJpegBlob(current, quality);
+    if (blob) return blob;
+    const dataUrl = tryJpegDataURL(current, quality);
+    const fromUrl = dataUrl ? dataUrlToBlob(dataUrl) : null;
+    if (fromUrl) return fromUrl;
+    current = shrinkCanvas(current);
+  }
+  throw new Error("Could not encode the schedule image.");
+}
+
+/** JPEG data URL for jsPDF, validated and fallback-encoded like the JPG path. */
+async function encodeJpegDataURL(canvas: HTMLCanvasElement, quality: number): Promise<string> {
+  let current: HTMLCanvasElement | null = canvas;
+  for (let attempt = 0; attempt < 3 && current; attempt++) {
+    const dataUrl = tryJpegDataURL(current, quality);
+    if (dataUrl) return dataUrl;
+    const blob = await tryJpegBlob(current, quality);
+    const fromBlob = blob ? await blobToDataURL(blob) : null;
+    if (fromBlob) return fromBlob;
+    current = shrinkCanvas(current);
+  }
+  throw new Error("Could not encode the schedule image.");
+}
+
 export async function exportToJPG(
   data: ExportTableData,
   filename = "schedule.jpg",
@@ -470,10 +605,7 @@ export async function exportToJPG(
   onProgress?.(3);
   const canvas = await renderTableCanvas(data, geometry, JPG_PADDING, onProgress);
   onProgress?.(90);
-  const blob = await new Promise<Blob | null>((resolve) =>
-    canvas.toBlob(resolve, "image/jpeg", 0.92)
-  );
-  if (!blob) throw new Error("Could not encode the schedule image.");
+  const blob = await encodeJpeg(canvas, 0.92);
   onProgress?.(97);
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -481,7 +613,9 @@ export async function exportToJPG(
   link.download = filename;
   document.body.appendChild(link);
   link.click();
-  link.remove();
+  // Safari can drop a download whose anchor vanishes in the same tick, so —
+  // like the .ics export — the node outlives the click and is cleaned up later.
+  setTimeout(() => link.remove(), 1500);
   setTimeout(() => URL.revokeObjectURL(url), 4000);
   onProgress?.(100);
 }
@@ -499,7 +633,9 @@ export async function exportToPDF(
   const jspdfPromise = import("jspdf");
   const canvas = await renderTableCanvas(data, geometry, PDF_PADDING, onProgress);
   onProgress?.(90);
-  const imgData = canvas.toDataURL("image/jpeg", 0.92);
+  // Validated with the same fallback chain as the JPG path: Safari answers a
+  // canvas it cannot encode with "data:," — embedding that yields a blank page.
+  const imgData = await encodeJpegDataURL(canvas, 0.92);
   onProgress?.(95);
   const { jsPDF } = await jspdfPromise;
 

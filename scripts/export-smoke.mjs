@@ -11,7 +11,7 @@
 // Run: npm run test:export
 import { JSDOM } from "jsdom";
 import { build } from "esbuild";
-import { rmSync, mkdirSync } from "node:fs";
+import fs, { rmSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
@@ -34,6 +34,14 @@ try {
     sourcemap: false,
   });
 
+  // jsPDF v3 assigns save() as an own instance property — patching the
+  // prototype is a no-op — and in Node it writes the file with
+  // fs.writeFileSync. Swallow PDF writes here so the smoke test exercises
+  // save() end to end without leaving artifacts in the repo.
+  const realWriteFileSync = fs.writeFileSync;
+  fs.writeFileSync = (file, ...rest) =>
+    String(file).endsWith(".pdf") ? undefined : realWriteFileSync(file, ...rest);
+
   // ---- jsdom environment ----
   const dom = new JSDOM("<!doctype html><html><body></body></html>", {
     url: "https://localhost:5173/",
@@ -46,12 +54,18 @@ try {
     "/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==";
 
 const canvases = [];
-  function makeCtx() {
+  // When true, any canvas that has been drawn on encodes the way Safari fails
+  // on a canvas it cannot handle: toBlob resolves null and toDataURL returns
+  // the literal "data:,". The export must survive via the half-scale fallback.
+  let safariEncoders = false;
+  function makeCtx(canvas) {
     const ctx = {
       fillStyle: "", strokeStyle: "", lineWidth: 1,
       textAlign: "left", textBaseline: "alphabetic", font: "12px Inter", letterSpacing: "0px",
       scale: () => {}, translate: () => {}, save: () => {}, restore: () => {},
-      fillRect: () => {}, strokeRect: () => {}, fillText: () => {},
+      fillRect: () => { canvas.__drawn = true; },
+      strokeRect: () => {}, fillText: () => {},
+      drawImage: () => {},
       measureText: (t) => {
         // Width must scale with the font px size so fitBlockContent's font-shrink
         // loop converges (a constant width would loop forever at min size).
@@ -66,13 +80,14 @@ const canvases = [];
   dom.window.document.createElement = (tag, opts) => {
     const lower = String(tag).toLowerCase();
     if (lower === "canvas") {
-      const canvas = {
-        width: 0,
-        height: 0,
-        getContext: () => makeCtx(),
-        toBlob: (cb) => cb(new Blob([Buffer.from(TINY_JPEG, "base64")], { type: "image/jpeg" })),
-        toDataURL: () => `data:image/jpeg;base64,${TINY_JPEG}`,
+      const canvas = { width: 0, height: 0 };
+      canvas.getContext = () => makeCtx(canvas);
+      canvas.toBlob = (cb) => {
+        if (safariEncoders && canvas.__drawn) return cb(null);
+        cb(new Blob([Buffer.from(TINY_JPEG, "base64")], { type: "image/jpeg" }));
       };
+      canvas.toDataURL = () =>
+        safariEncoders && canvas.__drawn ? "data:," : `data:image/jpeg;base64,${TINY_JPEG}`;
       canvases.push(canvas);
       return canvas;
     }
@@ -154,11 +169,6 @@ const canvases = [];
 
   // ---- 2) PDF export, full grid ----
   {
-    // jsPDF.prototype.save triggers a DOM download; no-op it for the test.
-    const { jsPDF } = await import("jspdf");
-    jsPDF.prototype.save = function () {
-      return this;
-    };
     const { values, onProgress } = trackProgress();
     const t0 = Date.now();
     await exportToPDF(baseData(false), "schedule.pdf", onProgress);
@@ -246,10 +256,6 @@ const canvases = [];
     assert.ok(jpgMs < 5000, `CE JPG completes quickly (${jpgMs}ms)`);
     console.log(`CE simplified JPG OK: ${jpgCanvas.width}x${jpgCanvas.height}px (${jpgArea}px²) in ${jpgMs}ms, progress -> 100%`);
 
-    const { jsPDF } = await import("jspdf");
-    jsPDF.prototype.save = function () {
-      return this;
-    };
     const pdfTrack = trackProgress();
     const t1 = Date.now();
     await exportToPDF(ceData, "ce-schedule.pdf", pdfTrack.onProgress);
@@ -257,6 +263,40 @@ const canvases = [];
     assertProgress(pdfTrack.values, "CE simplified PDF");
     assert.ok(pdfMs < 5000, `CE PDF completes quickly (${pdfMs}ms)`);
     console.log(`CE simplified PDF OK in ${pdfMs}ms, progress -> 100%`);
+  }
+
+  // ---- 6) Safari failure mode, JPG: toBlob -> null, toDataURL -> "data:," ----
+  // The full-size canvas refuses both encoders; the export must fall back to a
+  // half-scale copy and still finish at 100% instead of throwing or going blank.
+  {
+    safariEncoders = true;
+    try {
+      const before = canvases.length;
+      const { values, onProgress } = trackProgress();
+      await exportToJPG(baseData(false), "safari.jpg", onProgress);
+      assertProgress(values, "JPG with failing Safari encoders");
+      assert.ok(canvases.length >= before + 2, "JPG fallback drew a half-scale copy");
+      const encoded = canvases[canvases.length - 1];
+      assert.ok(encoded.width > 0 && encoded.width < canvases[before].width, "half-scale canvas is the one encoded");
+      console.log(`Safari JPG fallback OK: ${canvases[before].width}px -> ${encoded.width}px, progress -> 100%`);
+    } finally {
+      safariEncoders = false;
+    }
+  }
+
+  // ---- 7) Safari failure mode, PDF: same refusal must not embed a blank page ----
+  {
+    safariEncoders = true;
+    try {
+      const before = canvases.length;
+      const { values, onProgress } = trackProgress();
+      await exportToPDF(baseData(false), "safari.pdf", onProgress);
+      assertProgress(values, "PDF with failing Safari encoders");
+      assert.ok(canvases.length >= before + 2, "PDF fallback drew a half-scale copy");
+      console.log("Safari PDF fallback OK: progress -> 100%");
+    } finally {
+      safariEncoders = false;
+    }
   }
 
   console.log("\nAll export smoke checks passed.");

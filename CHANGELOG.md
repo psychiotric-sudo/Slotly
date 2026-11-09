@@ -2,6 +2,14 @@
 
 ---
 
+## [ v0.0.11f ]
+
+**⬩ bug fixes**
+
+- survive safari's silent jpeg encoder failures
+
+---
+
 ## [ v0.0.11 ]
 
 **⬩ whats new**
