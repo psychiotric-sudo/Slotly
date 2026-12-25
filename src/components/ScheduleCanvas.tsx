@@ -210,6 +210,7 @@ const ScheduleCanvas = forwardRef<HTMLDivElement, ScheduleCanvasProps>(
     };
 
     // ---- Drag to move / resize (pointer based; disabled in simplified view) ----
+    const DRAG_THRESHOLD_PX = 6;
     const gridRef = useRef<HTMLDivElement | null>(null);
     const dragRef = useRef<{
       id: string;
@@ -217,6 +218,10 @@ const ScheduleCanvas = forwardRef<HTMLDivElement, ScheduleCanvasProps>(
       grabOffsetPx: number;
       durationSlots: number;
       startSlot: number;
+      pointerId: number;
+      startX: number;
+      startY: number;
+      active: boolean;
     } | null>(null);
     const didDragRef = useRef(false);
     const [dragPreview, setDragPreview] = useState<{
@@ -225,6 +230,18 @@ const ScheduleCanvas = forwardRef<HTMLDivElement, ScheduleCanvasProps>(
       startTime: string;
       endTime: string;
     } | null>(null);
+    const dragPreviewRef = useRef<typeof dragPreview>(null);
+    const setPreview = (
+      preview: {
+        courseId: string;
+        day: WeekDay;
+        startTime: string;
+        endTime: string;
+      } | null
+    ) => {
+      dragPreviewRef.current = preview;
+      setDragPreview(preview);
+    };
 
     const dragEnabled = !simplifyView && typeof onMoveCourse === "function";
     const headerH = Math.min(64 * zoom, 80);
@@ -258,6 +275,8 @@ const ScheduleCanvas = forwardRef<HTMLDivElement, ScheduleCanvasProps>(
       mode: "move" | "resize"
     ) => {
       if (!dragEnabled || e.button !== 0) return;
+      // A finger that lands on a class is usually scrolling the timetable.
+      if (e.pointerType === "touch" && mode === "move") return;
       const g = geomFromEvent(e);
       if (!g) return;
       const startSlot = startSlotOf(course);
@@ -268,14 +287,34 @@ const ScheduleCanvas = forwardRef<HTMLDivElement, ScheduleCanvasProps>(
         grabOffsetPx,
         durationSlots: durationSlotsOf(course),
         startSlot,
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        active: false,
       };
       didDragRef.current = false;
       (e.currentTarget as Element).setPointerCapture(e.pointerId);
     };
 
+    const passesDragThreshold = (
+      e: RPointerEvent,
+      d: NonNullable<typeof dragRef.current>
+    ) => {
+      if (d.active) return true;
+      if (
+        Math.hypot(e.clientX - d.startX, e.clientY - d.startY) <
+        DRAG_THRESHOLD_PX
+      ) {
+        return false;
+      }
+      d.active = true;
+      return true;
+    };
+
     const onBlockPointerMove = (e: RPointerEvent, course: CourseEntry) => {
       const d = dragRef.current;
       if (!d || d.id !== course.id || d.mode !== "move") return;
+      if (!passesDragThreshold(e, d)) return;
       const g = geomFromEvent(e);
       if (!g) return;
       didDragRef.current = true;
@@ -286,7 +325,7 @@ const ScheduleCanvas = forwardRef<HTMLDivElement, ScheduleCanvasProps>(
       );
       const startMin = effectiveStartHour * 60 + targetStart * slotMinutes;
       const endMin = startMin + d.durationSlots * slotMinutes;
-      setDragPreview({
+      setPreview({
         courseId: course.id,
         day: g.day,
         startTime: minutesToTime(startMin),
@@ -294,18 +333,28 @@ const ScheduleCanvas = forwardRef<HTMLDivElement, ScheduleCanvasProps>(
       });
     };
 
+    const clearDrag = (suppressClick = false) => {
+      dragRef.current = null;
+      if (!suppressClick) didDragRef.current = false;
+      setPreview(null);
+    };
+
     const onBlockPointerUp = (course: CourseEntry) => {
       const d = dragRef.current;
-      if (d && d.id === course.id && d.mode === "move" && didDragRef.current && dragPreview) {
-        onMoveCourse?.(course, dragPreview.day, dragPreview.startTime, dragPreview.endTime);
+      const preview = dragPreviewRef.current;
+      const moved = Boolean(
+        d && d.id === course.id && d.mode === "move" && d.active && didDragRef.current && preview
+      );
+      if (moved && preview) {
+        onMoveCourse?.(course, preview.day, preview.startTime, preview.endTime);
       }
-      dragRef.current = null;
-      setDragPreview(null);
+      clearDrag(moved);
     };
 
     const onGripPointerMove = (e: RPointerEvent, course: CourseEntry) => {
       const d = dragRef.current;
       if (!d || d.id !== course.id || d.mode !== "resize") return;
+      if (!passesDragThreshold(e, d)) return;
       const g = geomFromEvent(e);
       if (!g) return;
       didDragRef.current = true;
@@ -315,7 +364,7 @@ const ScheduleCanvas = forwardRef<HTMLDivElement, ScheduleCanvasProps>(
         Math.max(d.startSlot + 1, totalSlots)
       );
       const endMin = effectiveStartHour * 60 + endSlot * slotMinutes;
-      setDragPreview({
+      setPreview({
         courseId: course.id,
         day: course.day,
         startTime: course.startTime,
@@ -325,11 +374,14 @@ const ScheduleCanvas = forwardRef<HTMLDivElement, ScheduleCanvasProps>(
 
     const onGripPointerUp = (course: CourseEntry) => {
       const d = dragRef.current;
-      if (d && d.id === course.id && d.mode === "resize" && didDragRef.current && dragPreview) {
-        onMoveCourse?.(course, course.day, course.startTime, dragPreview.endTime);
+      const preview = dragPreviewRef.current;
+      const moved = Boolean(
+        d && d.id === course.id && d.mode === "resize" && d.active && didDragRef.current && preview
+      );
+      if (moved && preview) {
+        onMoveCourse?.(course, course.day, course.startTime, preview.endTime);
       }
-      dragRef.current = null;
-      setDragPreview(null);
+      clearDrag(moved);
     };
 
     return (
@@ -496,12 +548,11 @@ const ScheduleCanvas = forwardRef<HTMLDivElement, ScheduleCanvasProps>(
                     borderColor: darkenHex(color, 0.28),
                     width: `${course.widthPercent}%`,
                     marginLeft: `${course.leftOffsetPercent}%`,
-                    ...(dragEnabled ? { touchAction: "none" } : null),
                   }}
                   onPointerDown={(e) => beginDrag(e, course, "move")}
                   onPointerMove={(e) => onBlockPointerMove(e, course)}
                   onPointerUp={() => onBlockPointerUp(course)}
-                  onPointerCancel={() => onBlockPointerUp(course)}
+                  onPointerCancel={() => clearDrag()}
                   onClick={() => {
                     if (didDragRef.current) {
                       didDragRef.current = false;
@@ -544,9 +595,18 @@ const ScheduleCanvas = forwardRef<HTMLDivElement, ScheduleCanvasProps>(
                         e.stopPropagation();
                         beginDrag(e, course, "resize");
                       }}
-                      onPointerMove={(e) => onGripPointerMove(e, course)}
-                      onPointerUp={() => onGripPointerUp(course)}
-                      onPointerCancel={() => onGripPointerUp(course)}
+                      onPointerMove={(e) => {
+                        e.stopPropagation();
+                        onGripPointerMove(e, course);
+                      }}
+                      onPointerUp={(e) => {
+                        e.stopPropagation();
+                        onGripPointerUp(course);
+                      }}
+                      onPointerCancel={(e) => {
+                        e.stopPropagation();
+                        clearDrag();
+                      }}
                     />
                   )}
                 </button>

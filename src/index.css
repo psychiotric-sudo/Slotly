@@ -1350,6 +1350,7 @@ transition: background-color 0.14s ease, color 0.14s ease, transform 0.1s ease;
   text-align: left;
   cursor: pointer;
   overflow: hidden;
+  touch-action: manipulation;
   display: flex;
   flex-direction: column;
   gap: 2px;

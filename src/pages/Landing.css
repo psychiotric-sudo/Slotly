@@ -413,7 +413,6 @@ body {
 
 .lp-week__cell {
   border-top: var(--rule-hair) solid var(--color-rule);
-  border-left: var(--rule-hair) solid var(--color-rule);
 }
 
 .lp-week__block {

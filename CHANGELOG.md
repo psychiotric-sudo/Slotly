@@ -2,6 +2,16 @@
 
 ---
 
+## [ v0.0.13f ]
+
+**⬩ bug fixes**
+
+- touch scrolling no longer drags classes
+- drag ignores tiny movement and cancels on pointer cancel
+- ctrl wheel zoom uses latest zoom ui: removed landing week cell left border why: scrolling over timetable must never move classes or open edit
+
+---
+
 ## [ v0.0.12f ]
 
 **⬩ whats new**
