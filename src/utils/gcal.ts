@@ -321,12 +321,19 @@ export const GOOGLE_CALENDAR_EXPORT_URL =
   "https://calendar.google.com/calendar/u/2/r/settings/export";
 export const GEMINI_URL = "https://gemini.google.com/app";
 
+/** Gemini web URL that asks the app to prefill the prompt input. */
+export function geminiPromptUrl(prompt: string): string {
+  return `${GEMINI_URL}?q=${encodeURIComponent(prompt)}`;
+}
+
 /**
  * Opens the installed Google Gemini app when available, otherwise falls back to
  * opening the Gemini web app in the browser. On Android it uses an intent with a
  * fallback to Play Store; on iOS it tries the app scheme then the App Store.
+ * When a prompt is given, the web URL carries it so Gemini can prefill it.
  */
-export function openGeminiApp(): void {
+export function openGeminiApp(prompt?: string): void {
+  const webUrl = prompt ? geminiPromptUrl(prompt) : GEMINI_URL;
   const userAgent =
   navigator.userAgent ||
   navigator.vendor ||
@@ -337,17 +344,19 @@ export function openGeminiApp(): void {
       "intent://open#Intent;" +
       "scheme=googleapp;" +
       "package=com.google.android.apps.bard;" +
-      "S.browser_fallback_url=https://play.google.com/store/apps/details?id=com.google.android.apps.bard;" +
+      "S.browser_fallback_url=" +
+      encodeURIComponent(webUrl) +
+      ";" +
       "end";
   } else if (/iPad|iPhone|iPod/.test(userAgent) && !(window as { MSStream?: unknown }).MSStream) {
     const now = Date.now();
     window.location.href = "googleapp://";
     setTimeout(() => {
       if (Date.now() - now < 2000) {
-        window.open("https://apps.apple.com/us/app/google-gemini/id1583097472", "_blank");
+        window.open(webUrl, "_blank");
       }
     }, 1500);
   } else {
-    window.open(GEMINI_URL, "_blank", "noopener,noreferrer");
+    window.open(webUrl, "_blank", "noopener,noreferrer");
   }
 }

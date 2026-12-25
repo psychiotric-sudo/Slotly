@@ -1,5 +1,5 @@
 import type { CourseEntry, SlotMinutes, WeekDay } from "../types";
-import { parseGeminiJson } from "./gemini";
+import { parseGeminiJson, parseLooseJson } from "./gemini";
 import { timeToMinutes } from "./time";
 
 /**
@@ -60,17 +60,23 @@ export interface CompareResult {
 
 function sectionFrom(raw: unknown, fallbackName: string): SectionSchedule {
   const empty: SectionSchedule = { name: fallbackName, slotMinutes: 30, courses: [] };
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return empty;
-  const obj = raw as { name?: unknown; slotMinutes?: unknown; courses?: unknown };
+  if (Array.isArray(raw)) raw = { courses: raw };
+  if (!raw || typeof raw !== "object") return empty;
+  const obj = raw as Record<string, unknown>;
   const name =
     typeof obj.name === "string" && obj.name.trim() ? obj.name.trim() : fallbackName;
-  if (!Array.isArray(obj.courses)) return { ...empty, name };
+  const rawCourses = Array.isArray(obj.courses)
+    ? obj.courses
+    : Array.isArray(obj.classes)
+      ? obj.classes
+      : null;
+  if (!rawCourses) return { ...empty, name };
   try {
     const parsed = parseGeminiJson(
       JSON.stringify({
-        courses: obj.courses,
+        courses: rawCourses,
         breaks: [],
-        slotMinutes: obj.slotMinutes,
+        slotMinutes: obj.slotMinutes ?? obj.slot_minutes,
       })
     );
     return { name, slotMinutes: parsed.slotMinutes, courses: parsed.courses };
@@ -81,25 +87,38 @@ function sectionFrom(raw: unknown, fallbackName: string): SectionSchedule {
 
 /** Parses the two-section JSON Gemini returns for COMPARE_PROMPT. */
 export function parseCompareJson(text: string): CompareResult {
-  const cleaned = text
-    .trim()
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/, "")
-    .trim();
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(cleaned);
-  } catch {
-    throw new Error("That doesn't look like valid JSON. Copy the exact JSON Gemini returned.");
-  }
+  const parsed = parseLooseJson(text);
 
   const obj =
     parsed && typeof parsed === "object" && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
       : null;
-  const rawA = obj?.sectionA ?? obj?.section_a ?? obj?.A;
-  const rawB = obj?.sectionB ?? obj?.section_b ?? obj?.B;
+  const root =
+    obj &&
+    !obj.sectionA &&
+    !obj.section_a &&
+    !obj.A &&
+    !obj.sectionB &&
+    !obj.section_b &&
+    !obj.B &&
+    obj.data &&
+    typeof obj.data === "object" &&
+    !Array.isArray(obj.data)
+      ? (obj.data as Record<string, unknown>)
+      : obj;
+
+  let rawA = root?.sectionA ?? root?.section_a ?? root?.A;
+  let rawB = root?.sectionB ?? root?.section_b ?? root?.B;
+
+  // Some replies use a "sections" array instead of named section objects.
+  if (!rawA && !rawB && Array.isArray(root?.sections)) {
+    rawA = root.sections[0];
+    rawB = root.sections[1];
+  }
+  if (!rawB && rawA && typeof rawA === "object" && !Array.isArray(rawA)) {
+    const aObj = rawA as Record<string, unknown>;
+    rawB = aObj.sectionB ?? aObj.section_b ?? aObj.B;
+  }
 
   const sectionA = sectionFrom(rawA, "Section A");
   const sectionB = sectionFrom(rawB, "Section B");

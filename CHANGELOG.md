@@ -2,6 +2,29 @@
 
 ---
 
+## [ v0.0.12f ]
+
+**⬩ whats new**
+
+- open gemini with prefilled prompt in one click
+
+**⬩ bug fixes**
+
+- parse gemini json wrapped in prose and fences
+- accept loose day and time field variants
+- defer backup download cleanup
+- report import file read errors
+
+**⬩ why**
+
+- users copied the long prompt manually and json errors blocked imports
+
+**⬩ test**
+
+- npm test (77 passed), npm run test:export, npm run build
+
+---
+
 ## [ v0.0.11f ]
 
 **⬩ bug fixes**

@@ -20,6 +20,7 @@ export function useImporters({ onIcsParsed, onRestoreBackup, onError }: Importer
 
   const handleIcsFile = (file: File) => {
     const reader = new FileReader();
+    reader.onerror = () => onError("Could not read this .ics file.");
     reader.onload = () => {
       try {
         const entries = parseIcs(String(reader.result));
@@ -37,6 +38,7 @@ export function useImporters({ onIcsParsed, onRestoreBackup, onError }: Importer
 
   const handleBackupFile = (file: File) => {
     const reader = new FileReader();
+    reader.onerror = () => onError("Could not read this backup file.");
     reader.onload = () => {
       const backup = parseBackup(String(reader.result));
       if (!backup) {

@@ -12,7 +12,12 @@ export function downloadBackup(): boolean {
   const link = document.createElement("a");
   link.href = url;
   link.download = "schedule-backup.json";
+  document.body.appendChild(link);
   link.click();
-  URL.revokeObjectURL(url);
+  // Defer cleanup so Safari/Firefox have time to start the download.
+  setTimeout(() => {
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }, 1500);
   return true;
 }

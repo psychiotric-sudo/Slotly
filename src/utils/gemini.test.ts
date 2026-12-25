@@ -68,4 +68,51 @@ describe("parseGeminiJson", () => {
   it("throws when there are no valid courses", () => {
     expect(() => parseGeminiJson(JSON.stringify({ courses: [] }))).toThrow();
   });
+
+  it("reads JSON wrapped in prose, fences, and trailing commas", () => {
+    const text = `Here is the JSON:
+\`\`\`json
+{
+  "slotMinutes": "20",
+  "courses": [
+    {
+      "title": "Algebra",
+      "days": ["Monday", "Wednesday"],
+      "startTime": "7:30 AM",
+      "endTime": "9am",
+    },
+  ],
+}
+\`\`\`
+Hope that helps!`;
+    const result = parseGeminiJson(text);
+    expect(result.slotMinutes).toBe(20);
+    expect(result.courses).toHaveLength(2);
+    expect(result.courses[0].startTime).toBe("07:30");
+    expect(result.courses[0].endTime).toBe("09:00");
+    expect(result.courses.map((c) => c.day)).toEqual(["MON", "WED"]);
+  });
+
+  it("coerces field variants and does not read TBA as Tuesday", () => {
+    const json = JSON.stringify({
+      data: {
+        slot_minutes: 30,
+        classes: [
+          { name: "Physics", room: "Rm 2", day: "TBA", start: "10:00", end: "11:00" },
+          { title: "Chemistry", code: 101, day: "M/W/F", startTime: "730", endTime: "0900" },
+        ],
+      },
+    });
+    const result = parseGeminiJson(json);
+    expect(result.courses).toHaveLength(3);
+    expect(result.courses.every((c) => c.title === "Chemistry")).toBe(true);
+    expect(result.courses[0].code).toBe("101");
+    expect(result.courses[0].startTime).toBe("07:30");
+    expect(result.courses.map((c) => c.day)).toEqual(["MON", "WED", "FRI"]);
+  });
+
+  it("repairs raw newlines inside JSON strings", () => {
+    const text = '{"courses":[{"title":"Intro\nMath","day":"MON","startTime":"08:00","endTime":"09:00"}]}';
+    expect(parseGeminiJson(text).courses[0].title).toBe("Intro\nMath");
+  });
 });

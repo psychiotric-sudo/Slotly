@@ -2,7 +2,8 @@ import { useState } from "react";
 import Modal, { ModalCloseButton } from "./Modal";
 import Icon from "./icons";
 import { GEMINI_PROMPT, parseGeminiJson, type GeminiParseResult } from "../utils/gemini";
-import { GEMINI_URL, openGeminiApp } from "../utils/gcal";
+import { openGeminiApp } from "../utils/gcal";
+import { copyText } from "../utils/share";
 import type { CourseEntry, ScheduleBreak, SlotMinutes } from "../types";
 
 interface GeminiModalProps {
@@ -25,18 +26,35 @@ export default function GeminiModal({
 }: GeminiModalProps) {
   const [output, setOutput] = useState("");
   const [copied, setCopied] = useState(false);
+  const [launchNote, setLaunchNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [parsing, setParsing] = useState(false);
   const [parsed, setParsed] = useState<GeminiParseResult | null>(null);
 
   const copyPrompt = async () => {
-    try {
-      await navigator.clipboard.writeText(GEMINI_PROMPT);
+    setError(null);
+    const ok = await copyText(GEMINI_PROMPT);
+    if (ok) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch {
+    } else {
       setError("Couldn't copy automatically — select the prompt text and copy it manually.");
     }
+  };
+
+  const launchGemini = () => {
+    setError(null);
+    setLaunchNote(
+      "Opening Gemini — attach your schedule photo and send. If the prompt field is empty, paste it first."
+    );
+    // Start the clipboard write inside the click gesture, then open Gemini
+    // synchronously so popup blockers don't reject the new tab.
+    void copyText(GEMINI_PROMPT).then((ok) => {
+      if (!ok) {
+        setError("Couldn't copy automatically — copy the prompt below manually.");
+      }
+    });
+    openGeminiApp(GEMINI_PROMPT);
   };
 
   const handleImport = () => {
@@ -105,22 +123,28 @@ export default function GeminiModal({
         <ol className="gemini-steps">
           <li>
             <p>
-              Take a photo of your class schedule and{" "}
-              <a href={GEMINI_URL} target="_blank" rel="noreferrer">
-                upload it to Gemini <Icon name="external" size={13} />
-              </a>
-              , or open the Gemini app directly.
+              Take a photo of your class schedule. Click below and Slotly copies the
+              prompt and opens Gemini — attach your photo and send.
             </p>
             <button
               type="button"
-              className="btn-secondary gemini-open-app"
-              onClick={openGeminiApp}
+              className="btn-primary gemini-open-app"
+              onClick={launchGemini}
             >
-              Open Google Gemini <Icon name="external" size={13} className="btn-trailing" />
+              <Icon name="sparkles" size={14} />
+              Open Gemini with prompt <Icon name="external" size={13} className="btn-trailing" />
             </button>
+            {launchNote && (
+              <p className="settings-hint" role="status">
+                {launchNote}
+              </p>
+            )}
           </li>
           <li>
-            <p>Copy the prompt below, paste it into Gemini, and send it.</p>
+            <p>
+              If Gemini didn't prefill the prompt, paste the copied prompt (or copy it
+              again below) and send it.
+            </p>
             <div className="prompt-box">
               <button
                 type="button"

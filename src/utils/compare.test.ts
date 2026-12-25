@@ -88,6 +88,25 @@ describe("parseCompareJson", () => {
       parseCompareJson(JSON.stringify({ sectionA: { courses: [] }, sectionB: { courses: [] } }))
     ).toThrow(/No classes found/);
   });
+
+  it("reads prose-wrapped JSON with trailing commas and a sections array", () => {
+    const text = `Here you go:
+\`\`\`json
+{
+  "sections": [
+    { "name": "Block A", "courses": [{ "title": "Math", "day": "M/W", "start": "8:00 AM", "end": "9:30 AM", },], },
+    { "name": "Block B", "courses": [{ "title": "Math", "day": "TTh", "startTime": "10:00", "endTime": "11:30" },], },
+  ],
+}
+\`\`\`
+Let me know if you need changes.`;
+    const result = parseCompareJson(text);
+    expect(result.sectionA.name).toBe("Block A");
+    expect(result.sectionA.courses).toHaveLength(2);
+    expect(result.sectionB.name).toBe("Block B");
+    expect(result.sectionB.courses).toHaveLength(2);
+    expect(result.sectionA.courses[0].startTime).toBe("08:00");
+  });
 });
 
 describe("busyByDay", () => {

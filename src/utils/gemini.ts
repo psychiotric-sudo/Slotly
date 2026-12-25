@@ -40,91 +40,274 @@ Rules:
 - Put the JSON inside a markdown code block like \`\`\`json ... \`\`\`. The JSON must be valid — it will be parsed programmatically.`;
 
 const DAY_ALIASES: Record<string, WeekDay> = {
-  MON: "MON", MONDAY: "MON",
-  TUE: "TUE", TUES: "TUE", TUESDAY: "TUE",
+  MON: "MON", MONDAY: "MON", M: "MON",
+  TUE: "TUE", TUES: "TUE", TUESDAY: "TUE", TU: "TUE", T: "TUE",
   WED: "WED", WEDS: "WED", WEDNESDAY: "WED", W: "WED", WEDNES: "WED",
-  THU: "THU", TH: "THU", THURS: "THU", THURSDAY: "THU", THR: "THU",
-  FRI: "FRI", FRIDAY: "FRI",
-  SAT: "SAT", SATURDAY: "SAT",
-  SUN: "SUN", SUNDAY: "SUN",
+  THU: "THU", TH: "THU", THUR: "THU", THURS: "THU", THURSDAY: "THU",
+  FRI: "FRI", FRIDAY: "FRI", F: "FRI",
+  SAT: "SAT", SATURDAY: "SAT", SA: "SAT",
+  SUN: "SUN", SUNDAY: "SUN", SU: "SUN",
 };
 
-function expandDays(raw: string): WeekDay[] {
-  const cleaned = raw.trim().toUpperCase();
-  const expanded: WeekDay[] = [];
-  if (DAY_ALIASES[cleaned]) return [DAY_ALIASES[cleaned]];
+const COMPACT_DAY_LETTERS: Record<string, WeekDay> = {
+  M: "MON",
+  T: "TUE",
+  W: "WED",
+  F: "FRI",
+};
 
-  // Try compact multi-day tokens: MWF, TTH, MTWTHF...
-  const tokens: string[] = [];
+/** Parses a compact token such as "MWF" or "TTH". Returns [] if any letter is unknown. */
+function expandCompactDayToken(token: string): WeekDay[] {
+  const days: WeekDay[] = [];
   let i = 0;
-  while (i < cleaned.length) {
-    const ch = cleaned[i];
-    if (ch === "T" || ch === "TH") {
-      if (i + 1 < cleaned.length && cleaned[i + 1] === "H") {
-        tokens.push("THU");
-        i += 2;
-      } else {
-        tokens.push("TUE");
-        i += 1;
-      }
-    } else if (ch === "W") {
-      tokens.push("WED");
-      i += 1;
-    } else if (ch === "M") {
-      tokens.push("MON");
-      i += 1;
-    } else if (ch === "F") {
-      tokens.push("FRI");
-      i += 1;
-    } else if (ch === "S") {
-      // SA or SU
-      if (i + 1 < cleaned.length && cleaned[i + 1] === "A") {
-        tokens.push("SAT");
-        i += 2;
-      } else if (i + 1 < cleaned.length && cleaned[i + 1] === "U") {
-        tokens.push("SUN");
-        i += 2;
-      } else {
-        i += 1;
-      }
+  while (i < token.length) {
+    const two = token.slice(i, i + 2);
+    if (two === "TH") {
+      days.push("THU");
+      i += 2;
+    } else if (two === "TU") {
+      days.push("TUE");
+      i += 2;
+    } else if (two === "SA") {
+      days.push("SAT");
+      i += 2;
+    } else if (two === "SU") {
+      days.push("SUN");
+      i += 2;
     } else {
+      const day = COMPACT_DAY_LETTERS[token[i]];
+      if (!day) return [];
+      days.push(day);
       i += 1;
     }
   }
+  return days;
+}
 
-  for (const t of tokens) {
-    const day = DAY_ALIASES[t];
-    if (day && !expanded.includes(day)) expanded.push(day);
+function expandDays(raw: string): WeekDay[] {
+  const cleaned = raw
+    .trim()
+    .toUpperCase()
+    .replace(/\./g, "")
+    .replace(/\s+/g, " ");
+  if (!cleaned) return [];
+
+  if (DAY_ALIASES[cleaned]) return [DAY_ALIASES[cleaned]];
+
+  const expanded: WeekDay[] = [];
+  const add = (days: WeekDay[]) => {
+    for (const day of days) {
+      if (!expanded.includes(day)) expanded.push(day);
+    }
+  };
+
+  // Split on any separator ("Mon/Wed", "Tue, Thu", "M W F", …).
+  for (const token of cleaned.split(/[^A-Z]+/).filter(Boolean)) {
+    if (DAY_ALIASES[token]) add([DAY_ALIASES[token]]);
+    else add(expandCompactDayToken(token));
   }
   return expanded;
 }
 
-function normalizeTime(raw: string): string | null {
-  const match = raw.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
-  if (!match) return null;
-  let hour = Number(match[1]);
-  const minute = Number(match[2]);
-  const period = match[3]?.toUpperCase();
+/** Safe string coercion for values Gemini may return as numbers/arrays/null. */
+function asText(value: unknown): string {
+  if (typeof value === "string") return value.trim();
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return "";
+}
+
+function normalizeTime(raw: unknown): string | null {
+  const text = asText(raw).toUpperCase().replace(/[.\uFF0E]/g, ":");
+  if (!text) return null;
+
+  let hour: number;
+  let minute: number;
+  let period: string | undefined;
+
+  const colonMatch = text.match(/^(\d{1,2})(?::(\d{1,2}))?(?::\d{2})?\s*(AM|PM)?$/);
+  if (colonMatch) {
+    hour = Number(colonMatch[1]);
+    minute = colonMatch[2] === undefined ? 0 : Number(colonMatch[2]);
+    period = colonMatch[3];
+  } else {
+    const compactMatch = text.match(/^(\d{3,4})\s*(AM|PM)?$/);
+    if (!compactMatch) return null;
+    const digits = compactMatch[1];
+    hour = Number(digits.slice(0, -2));
+    minute = Number(digits.slice(-2));
+    period = compactMatch[2];
+  }
+
+  if (!Number.isInteger(hour) || !Number.isInteger(minute)) return null;
+  if (minute > 59) return null;
   if (period === "PM" && hour < 12) hour += 12;
   if (period === "AM" && hour === 12) hour = 0;
-  if (hour > 23 || minute > 59) return null;
+  if (hour > 23) return null;
   return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 }
 
+/** Extracts and parses JSON even when Gemini wraps it in prose or code fences. */
+export function parseLooseJson(text: string): unknown {
+  const clean = text
+    .replace(/^\uFEFF/, "")
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .trim();
+
+  const candidates: string[] = [clean];
+
+  // fenced blocks: ```json ... ``` or ``` ... ```
+  const fenceRe = /```[a-zA-Z0-9_-]*[ \t]*\r?\n?([\s\S]*?)```/g;
+  let fence: RegExpExecArray | null;
+  while ((fence = fenceRe.exec(clean)) !== null) {
+    const body = fence[1].trim();
+    if (body) candidates.push(body);
+  }
+
+  // outermost balanced object/array found anywhere in the text
+  for (const open of ["{", "["]) {
+    let start = clean.indexOf(open);
+    while (start !== -1) {
+      const end = findMatchingBracket(clean, start);
+      if (end !== -1) candidates.push(clean.slice(start, end + 1));
+      start = clean.indexOf(open, start + 1);
+    }
+  }
+
+  const seen = new Set<string>();
+  for (const candidate of candidates) {
+    const variants = [
+      candidate,
+      removeTrailingCommas(candidate),
+      removeTrailingCommas(escapeControlCharsInStrings(candidate)),
+    ];
+    if (!candidate.includes('"') && /[“”]/.test(candidate)) {
+      const straight = candidate.replace(/[“”]/g, '"');
+      variants.push(straight, removeTrailingCommas(straight));
+    }
+    for (const variant of variants) {
+      if (seen.has(variant)) continue;
+      seen.add(variant);
+      try {
+        return JSON.parse(variant);
+      } catch {
+        // try the next repair/candidate
+      }
+    }
+  }
+
+  throw new Error("That doesn't look like valid JSON. Copy the exact JSON Gemini returned.");
+}
+
+/** Finds the matching close bracket for `start`, ignoring brackets inside strings. */
+function findMatchingBracket(text: string, start: number): number {
+  const opener = text[start];
+  const closer = opener === "{" ? "}" : "]";
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+    if (ch === opener) depth += 1;
+    else if (ch === closer) {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+function removeTrailingCommas(text: string): string {
+  let out = "";
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      out += ch;
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+    if (ch === ",") {
+      let j = i + 1;
+      while (j < text.length && /\s/.test(text[j])) j += 1;
+      if (text[j] === "}" || text[j] === "]") continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function escapeControlCharsInStrings(text: string): string {
+  let out = "";
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (!inString) {
+      if (ch === '"') inString = true;
+      out += ch;
+      continue;
+    }
+    if (escaped) {
+      escaped = false;
+      out += ch;
+      continue;
+    }
+    if (ch === "\\") {
+      escaped = true;
+      out += ch;
+    } else if (ch === '"') {
+      inString = false;
+      out += ch;
+    } else if (ch === "\n") out += "\\n";
+    else if (ch === "\r") out += "\\r";
+    else if (ch === "\t") out += "\\t";
+    else out += ch;
+  }
+  return out;
+}
+
 interface RawCourse {
-  title?: string;
-  code?: string;
-  instructor?: string;
-  room?: string;
-  day?: string;
-  startTime?: string;
-  endTime?: string;
+  title?: unknown;
+  name?: unknown;
+  subject?: unknown;
+  code?: unknown;
+  courseCode?: unknown;
+  instructor?: unknown;
+  room?: unknown;
+  day?: unknown;
+  days?: unknown;
+  startTime?: unknown;
+  start?: unknown;
+  endTime?: unknown;
+  end?: unknown;
 }
 
 interface RawBreak {
-  label?: string;
-  startTime?: string;
-  endTime?: string;
+  label?: unknown;
+  name?: unknown;
+  startTime?: unknown;
+  start?: unknown;
+  endTime?: unknown;
+  end?: unknown;
 }
 
 export interface GeminiParseResult {
@@ -133,37 +316,63 @@ export interface GeminiParseResult {
   breaks: ScheduleBreak[];
 }
 
+function firstText(...values: unknown[]): string {
+  for (const value of values) {
+    const text = asText(value);
+    if (text) return text;
+  }
+  return "";
+}
+
+/** Accepts a day string, an array of day strings, or a "days" alias. */
+function parseDays(raw: RawCourse): WeekDay[] {
+  const value = raw.day ?? raw.days;
+  const sources = Array.isArray(value) ? value : [value];
+  const days: WeekDay[] = [];
+  for (const source of sources) {
+    if (typeof source !== "string") continue;
+    for (const day of expandDays(source)) {
+      if (!days.includes(day)) days.push(day);
+    }
+  }
+  return days;
+}
+
+function unwrapScheduleRoot(
+  parsed: unknown
+): { courses?: unknown; breaks?: unknown; slotMinutes?: unknown } | null {
+  if (Array.isArray(parsed)) return { courses: parsed };
+  if (!parsed || typeof parsed !== "object") return null;
+  const obj = parsed as Record<string, unknown>;
+  if (Array.isArray(obj.courses) || Array.isArray(obj.classes)) {
+    return {
+      courses: obj.courses ?? obj.classes,
+      breaks: obj.breaks,
+      slotMinutes: obj.slotMinutes ?? obj.slot_minutes,
+    };
+  }
+  for (const key of ["schedule", "data", "result", "timetable", "output"]) {
+    const inner = obj[key];
+    if (inner && typeof inner === "object" && !Array.isArray(inner)) {
+      const innerObj = inner as Record<string, unknown>;
+      if (Array.isArray(innerObj.courses) || Array.isArray(innerObj.classes)) {
+        return {
+          courses: innerObj.courses ?? innerObj.classes,
+          breaks: innerObj.breaks,
+          slotMinutes: innerObj.slotMinutes ?? innerObj.slot_minutes,
+        };
+      }
+    }
+  }
+  return { courses: obj.courses, breaks: obj.breaks, slotMinutes: obj.slotMinutes };
+}
+
 /** Parses Gemini output (object with `courses` array, or a bare array). */
 export function parseGeminiJson(text: string): GeminiParseResult {
-  const cleaned = text
-    .trim()
-    .replace(/^```(?:json)?\s*/i, "")
-    .replace(/\s*```$/, "")
-    .trim();
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(cleaned);
-  } catch {
-    throw new Error("That doesn't look like valid JSON. Copy the exact JSON Gemini returned.");
-  }
-
-  const rawCourses: RawCourse[] = Array.isArray(parsed)
-    ? (parsed as RawCourse[])
-    : Array.isArray((parsed as { courses?: unknown }).courses)
-      ? ((parsed as { courses: RawCourse[] }).courses)
-      : [];
-  const rawBreaks: RawBreak[] =
-    parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? Array.isArray((parsed as { breaks?: unknown }).breaks)
-        ? ((parsed as { breaks: RawBreak[] }).breaks)
-        : []
-      : [];
-
-  const slotMinutes =
-    parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as { slotMinutes?: unknown }).slotMinutes
-      : undefined;
+  const parsed = parseLooseJson(text);
+  const root = unwrapScheduleRoot(parsed);
+  const rawCourses: unknown[] = Array.isArray(root?.courses) ? root.courses : [];
+  const rawBreaks: unknown[] = Array.isArray(root?.breaks) ? root.breaks : [];
 
   if (rawCourses.length === 0) {
     throw new Error("No courses found in that JSON. Make sure it contains a \"courses\" array.");
@@ -174,13 +383,14 @@ export function parseGeminiJson(text: string): GeminiParseResult {
   let n = 0;
   const seen = new Set<string>();
 
-  for (const raw of rawCourses) {
-    if (!raw || typeof raw !== "object") continue;
-    const title = (raw.title ?? "").trim();
-    const dayRaw = raw.day ?? "";
-    const days = expandDays(dayRaw);
-    const start = normalizeTime(raw.startTime ?? "");
-    const end = normalizeTime(raw.endTime ?? "");
+  for (const item of rawCourses) {
+    if (!item || typeof item !== "object") continue;
+    const raw = item as RawCourse;
+    const code = firstText(raw.code, raw.courseCode);
+    const title = firstText(raw.title, raw.name, raw.subject) || code;
+    const days = parseDays(raw);
+    const start = normalizeTime(raw.startTime ?? raw.start);
+    const end = normalizeTime(raw.endTime ?? raw.end);
 
     if (!title || days.length === 0 || !start || !end) continue;
     if (end <= start) continue;
@@ -193,9 +403,9 @@ export function parseGeminiJson(text: string): GeminiParseResult {
       entries.push({
         id: newId(),
         title,
-        code: (raw.code ?? "").trim(),
-        instructor: (raw.instructor ?? "").trim(),
-        room: (raw.room ?? "").trim(),
+        code,
+        instructor: firstText(raw.instructor),
+        room: firstText(raw.room),
         day,
         startTime: start,
         endTime: end,
@@ -212,19 +422,25 @@ export function parseGeminiJson(text: string): GeminiParseResult {
   }
 
   const breaks: ScheduleBreak[] = [];
-  let m = 0;
-  for (const raw of rawBreaks) {
-    if (!raw || typeof raw !== "object") continue;
-    const label = (raw.label ?? "").trim();
-    const start = normalizeTime(raw.startTime ?? "");
-    const end = normalizeTime(raw.endTime ?? "");
-    if (!label || !start || !end || end <= start) continue;
+  for (const item of rawBreaks) {
+    if (!item || typeof item !== "object") continue;
+    const raw = item as RawBreak;
+    const label = firstText(raw.label, raw.name) || "Break";
+    const start = normalizeTime(raw.startTime ?? raw.start);
+    const end = normalizeTime(raw.endTime ?? raw.end);
+    if (!start || !end || end <= start) continue;
     breaks.push({ id: newId(), label, startTime: start, endTime: end });
-    m += 1;
   }
 
+  const rawSlot = root?.slotMinutes;
+  const slotNumber =
+    typeof rawSlot === "number"
+      ? rawSlot
+      : typeof rawSlot === "string" && rawSlot.trim() !== ""
+        ? Number(rawSlot)
+        : NaN;
   const parsedSlot: SlotMinutes | null =
-    typeof slotMinutes === "number" && slotMinutes > 0 ? slotMinutes : null;
+    Number.isFinite(slotNumber) && slotNumber > 0 ? slotNumber : null;
 
   return { courses: entries, breaks, slotMinutes: parsedSlot ?? detectSlotMinutes(entries) };
 }

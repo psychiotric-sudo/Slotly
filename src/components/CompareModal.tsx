@@ -1,7 +1,8 @@
 import { useState } from "react";
 import Modal, { ModalCloseButton } from "./Modal";
 import Icon from "./icons";
-import { GEMINI_URL, openGeminiApp } from "../utils/gcal";
+import { openGeminiApp } from "../utils/gcal";
+import { copyText } from "../utils/share";
 import {
   COMPARE_PROMPT,
   countClashes,
@@ -96,17 +97,32 @@ export default function CompareModal({
 }: CompareModalProps) {
   const [output, setOutput] = useState("");
   const [copied, setCopied] = useState(false);
+  const [launchNote, setLaunchNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [parsed, setParsed] = useState<CompareResult | null>(null);
 
   const copyPrompt = async () => {
-    try {
-      await navigator.clipboard.writeText(COMPARE_PROMPT);
+    setError(null);
+    const ok = await copyText(COMPARE_PROMPT);
+    if (ok) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } catch {
+    } else {
       setError("Couldn't copy automatically — select the prompt text and copy it manually.");
     }
+  };
+
+  const launchGemini = () => {
+    setError(null);
+    setLaunchNote(
+      "Opening Gemini — attach both schedule photos and send. If the prompt field is empty, paste it first."
+    );
+    void copyText(COMPARE_PROMPT).then((ok) => {
+      if (!ok) {
+        setError("Couldn't copy automatically — copy the prompt below manually.");
+      }
+    });
+    openGeminiApp(COMPARE_PROMPT);
   };
 
   const handleCompare = () => {
@@ -175,22 +191,28 @@ export default function CompareModal({
             <li>
               <p>
                 Photograph both section schedules (e.g. Section A and Section B),
-                or grab text versions. Then{" "}
-                <a href={GEMINI_URL} target="_blank" rel="noreferrer">
-                  open Gemini <Icon name="external" size={13} />
-                </a>{" "}
-                and attach both photos.
+                or grab text versions. Then click below: Slotly copies the
+                comparison prompt and opens Gemini — attach both photos and send.
               </p>
               <button
                 type="button"
-                className="btn-secondary gemini-open-app"
-                onClick={openGeminiApp}
+                className="btn-primary gemini-open-app"
+                onClick={launchGemini}
               >
-                Open Google Gemini <Icon name="external" size={13} className="btn-trailing" />
+                <Icon name="sparkles" size={14} />
+                Open Gemini with prompt <Icon name="external" size={13} className="btn-trailing" />
               </button>
+              {launchNote && (
+                <p className="settings-hint" role="status">
+                  {launchNote}
+                </p>
+              )}
             </li>
             <li>
-              <p>Copy the comparison prompt, paste it into Gemini, and send it.</p>
+              <p>
+                If Gemini didn't prefill the prompt, paste the copied prompt (or copy
+                it again below) and send it.
+              </p>
               <div className="prompt-box">
                 <button
                   type="button"
